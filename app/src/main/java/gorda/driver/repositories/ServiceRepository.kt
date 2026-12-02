@@ -10,6 +10,7 @@ import com.google.firebase.database.DatabaseReference
 import com.google.firebase.database.Query
 import com.google.firebase.database.ValueEventListener
 import gorda.driver.BuildConfig
+import gorda.driver.interfaces.RouteQuality
 import gorda.driver.interfaces.ServiceMetadata
 import gorda.driver.models.Service
 import gorda.driver.services.firebase.Auth
@@ -55,7 +56,8 @@ object ServiceRepository {
         val route: String,
         val tripDistance: Int,
         val tripFee: Int?,
-        val multiplier: Double
+        val multiplier: Double,
+        val routeQuality: RouteQuality? = null
     )
 
     fun observePendingServices(listener: ServicesEventListener): ServiceObserverHandle {
@@ -306,7 +308,8 @@ object ServiceRepository {
             route = payload.route,
             trip_distance = payload.tripDistance,
             trip_fee = payload.tripFee,
-            trip_multiplier = payload.multiplier
+            trip_multiplier = payload.multiplier,
+            route_quality = payload.routeQuality
         )
         return updateMetadata(service.id, metadata, Service.STATUS_TERMINATED)
     }

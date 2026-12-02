@@ -1125,6 +1125,13 @@ class CurrentServiceFragment : Fragment() {
         }
 
         currentServiceViewModel.showIdle()
+        // Confirms the pending tentative point (design D3) before the fee is quoted, so the
+        // amount shown in the dialog already equals what finishMetering() will charge (spec
+        // "An accepted fix is billed once it is confirmed"). If the driver cancels the dialog,
+        // metering keeps working normally - confirming the tentative early is acceptable.
+        if (isServiceBound) {
+            feesService.finishMetering()
+        }
         val message = getString(R.string.finalizing_message, NumberHelper.toCurrency(getTotalFee(), true))
         showTripActionDialog(
             requireContext(),
@@ -1141,6 +1148,10 @@ class CurrentServiceFragment : Fragment() {
                 return@showTripActionDialog
             }
 
+            // Reads fee/route/distance/counters after the finish above. Calling finishMetering
+            // again here is a harmless no-op when no new tentative point arrived since the quote
+            // was built, and still confirms one if the meter kept running in the meantime.
+            val counters = if (isServiceBound) feesService.finishMetering() else null
             val rawFee = NumberHelper.roundDouble(getTotalFee()).toInt()
             val tripFee: Int? = if (rawFee == 0) null else rawFee
             val request = CurrentServiceViewModel.EndTripRequest(
@@ -1151,9 +1162,14 @@ class CurrentServiceFragment : Fragment() {
                 } else {
                     ServiceMetadata.serializeRoute(arrayListOf())
                 },
-                tripDistance = NumberHelper.roundDouble(totalDistance).toInt(),
+                tripDistance = if (isServiceBound) {
+                    NumberHelper.roundDouble(feesService.getTotalDistance()).toInt()
+                } else {
+                    NumberHelper.roundDouble(totalDistance).toInt()
+                },
                 tripFee = tripFee,
-                multiplier = feeMultiplier
+                multiplier = feeMultiplier,
+                routeQuality = ServiceMetadata.routeQualityFrom(counters)
             )
             currentServiceViewModel.rememberEndTripRequest(request, service)
             executeConfirmedEndTrip(request)
@@ -1186,6 +1202,12 @@ class CurrentServiceFragment : Fragment() {
             return
         }
 
+        // Same quote-before-finish ordering as beginEndTrip (design D3): the deferred
+        // self-service path must quote (and ultimately bill) the same final leg a synced trip
+        // would. If the driver cancels the dialog, metering keeps working normally.
+        if (isServiceBound) {
+            feesService.finishMetering()
+        }
         val message = getString(R.string.finalizing_message, NumberHelper.toCurrency(getTotalFee(), true))
         showTripActionDialog(
             requireContext(),
@@ -1201,6 +1223,9 @@ class CurrentServiceFragment : Fragment() {
                 return@showTripActionDialog
             }
 
+            // Reads fee/route/distance/counters after the finish above; calling finishMetering
+            // again here is a harmless no-op when nothing new arrived since the quote was built.
+            val counters = if (isServiceBound) feesService.finishMetering() else null
             val rawFee = NumberHelper.roundDouble(getTotalFee()).toInt()
             val tripFee: Int? = if (rawFee == 0) null else rawFee
             val route = if (isServiceBound) {
@@ -1208,14 +1233,19 @@ class CurrentServiceFragment : Fragment() {
             } else {
                 ServiceMetadata.serializeRoute(arrayListOf())
             }
-            val tripDistance = NumberHelper.roundDouble(totalDistance).toInt()
+            val tripDistance = if (isServiceBound) {
+                NumberHelper.roundDouble(feesService.getTotalDistance()).toInt()
+            } else {
+                NumberHelper.roundDouble(totalDistance).toInt()
+            }
 
             stopFeeService(clearPersistedState = false)
             mainViewModel.endUnsyncedSelfServiceTrip(
                 endedAt = now,
                 route = route,
                 tripDistance = tripDistance,
-                tripFee = tripFee
+                tripFee = tripFee,
+                routeQuality = ServiceMetadata.routeQualityFrom(counters)
             )
             renderUnsyncedSelfServiceActionUi()
         }
@@ -1348,7 +1378,8 @@ class CurrentServiceFragment : Fragment() {
                         route = request.route,
                         tripDistance = request.tripDistance,
                         tripFee = request.tripFee,
-                        multiplier = request.multiplier
+                        multiplier = request.multiplier,
+                        routeQuality = request.routeQuality
                     )
                 ).addOnSuccessListener {
                     if (!currentServiceViewModel.isActiveAttempt(attemptId)) {
@@ -1916,7 +1947,8 @@ class CurrentServiceFragment : Fragment() {
                 route = request.route,
                 tripDistance = request.tripDistance,
                 tripFee = request.tripFee,
-                multiplier = request.multiplier
+                multiplier = request.multiplier,
+                routeQuality = request.routeQuality
             )
         ).addOnFailureListener { exception ->
             Log.e(TAG, "Queued trip end write failed", exception)
