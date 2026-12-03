@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ServiceInfo
+import android.location.Location
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
@@ -22,12 +23,10 @@ import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.maps.model.LatLng
 import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
 import gorda.driver.R
 import gorda.driver.activity.StartActivity
 import gorda.driver.interfaces.RideFees
 import gorda.driver.location.LocationHandler
-import gorda.driver.maps.Map
 import gorda.driver.utils.Constants
 import gorda.driver.utils.MeterSessionPolicy
 import gorda.driver.utils.NumberHelper
@@ -69,14 +68,13 @@ class FeesService: Service() {
     }
 
     private val binder = ChronometerBinder()
-    private var points = ArrayList<LatLng>()
+    private var meter = TripDistanceMeter()
     private var startTime: Long = 0
     private var name: String = ""
     private var serviceId: String = ""
     private var multiplier = 1.0
     private lateinit var sharedPreferences: SharedPreferences
     private var rideFees: RideFees = RideFees()
-    private var totalDistance = 0.0
     private lateinit var locationHandler: LocationHandler
     private var sessionToken: Long = 0
 
@@ -167,11 +165,10 @@ class FeesService: Service() {
                 } else {
                     SystemClock.elapsedRealtime()
                 }
-                points.clear()
-                totalDistance = 0.0
+                meter = TripDistanceMeter()
                 saveStartTime()
                 RideRecoveryStore.persistMultiplier(sharedPreferences, multiplier)
-                saveTotalDistance()
+                persistMeterState()
             }
             startLocationTracking()
         }
@@ -232,50 +229,32 @@ class FeesService: Service() {
         RideRecoveryStore.persistStart(sharedPreferences, serviceId, startTime, multiplier)
     }
 
-    private fun saveTotalDistance() {
-        RideRecoveryStore.persistTotalDistance(sharedPreferences, totalDistance)
-    }
-
+    /**
+     * Rebuilds the meter from the persisted snapshot (design D4). `TripDistanceMeter.restore`
+     * rebuilds the anchor's elapsed time from its wall-clock time, so this is safe across a
+     * process/reboot where `SystemClock.elapsedRealtime()` resets. A session persisted before
+     * this change (no meter keys, points/distance only) restores through the same snapshot with
+     * no anchor/tentative and zero counters - see `RideRecoveryStore.getMeterSnapshot`.
+     */
     private fun restoreRideData() {
         startTime = sharedPreferences.getLong(Constants.START_TIME, SystemClock.elapsedRealtime())
         val savedMultiplier = sharedPreferences.getString(Constants.MULTIPLIER, "1.0")?.toDoubleOrNull() ?: 1.0
         multiplier = if (savedMultiplier < 1.0) 1.0 else savedMultiplier
 
-        // Restore total distance first
-        val savedDistance = sharedPreferences.getString(TOTAL_DISTANCE, "0.0")?.toDoubleOrNull() ?: 0.0
-        totalDistance = savedDistance
-
-        val pointsJson = sharedPreferences.getString(Constants.POINTS, null)
-        if (!pointsJson.isNullOrEmpty()) {
-            try {
-                val gson = Gson()
-                val type = object : TypeToken<ArrayList<LatLng>>() {}.type
-                points = gson.fromJson(pointsJson, type) ?: ArrayList()
-
-                if (points.isNotEmpty()) {
-                    // Recalculate distance from points as a validation
-                    calculateTotalDistance()
-                    Log.d("FeesService", "Restored ride data: ${points.size} points, distance: $totalDistance km, saved: $savedDistance km")
-                } else {
-                    Log.w("FeesService", "Points list is empty after restoration")
-                    totalDistance = savedDistance
-                }
-            } catch (e: Exception) {
-                Log.e("FeesService", "Error restoring points: ${e.message}")
-                points = ArrayList()
-                totalDistance = savedDistance
-            }
-        } else {
-            Log.w("FeesService", "No points found in SharedPreferences, using saved distance: $savedDistance km")
-            points = ArrayList()
-        }
+        val snapshot = RideRecoveryStore.getMeterSnapshot(sharedPreferences)
+        meter = TripDistanceMeter()
+        meter.restore(snapshot, SystemClock.elapsedRealtime(), System.currentTimeMillis())
+        Log.d(
+            "FeesService",
+            "Restored ride data: ${meter.getConfirmedPoints().size} points, distance: ${meter.getBilledDistanceMeters()} m"
+        )
     }
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(locationResult: LocationResult) {
             super.onLocationResult(locationResult)
             locationResult.lastLocation?.let { location ->
-                addLocationPoint(LatLng(location.latitude, location.longitude))
+                addLocationFix(location)
             }
         }
     }
@@ -290,17 +269,52 @@ class FeesService: Service() {
         Log.d("FeesService", "Stopped location tracking")
     }
 
-    private fun addLocationPoint(latLng: LatLng) {
-        points.add(latLng)
-        Log.d("FeesService", "Added location point: ${latLng.latitude}, ${latLng.longitude}. Total points: ${points.size}")
-        savePoints()
-        calculateTotalDistance()
+    /**
+     * Builds a [TripDistanceMeter.Fix] from the delivered [Location] and delegates to the meter
+     * (design D1). `isMock` uses the version-appropriate check. The elapsed/wall clock pair is
+     * captured together, right here at delivery, and handed to the pure [LocationFixMapper] -
+     * see its doc for why `wallTimeMs` must come from the device clock and not `Location.time`.
+     */
+    private fun addLocationFix(location: Location) {
+        val isMock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            location.isMock
+        } else {
+            @Suppress("DEPRECATION")
+            location.isFromMockProvider
+        }
+
+        val fix = LocationFixMapper.toFix(
+            lat = location.latitude,
+            lng = location.longitude,
+            isMock = isMock,
+            hasAccuracy = location.hasAccuracy(),
+            accuracyM = location.accuracy,
+            elapsedRealtimeNanos = location.elapsedRealtimeNanos,
+            nowElapsedMs = SystemClock.elapsedRealtime(),
+            nowWallMs = System.currentTimeMillis()
+        )
+
+        meter.addFix(fix)
+        persistMeterState()
+        Log.d(
+            "FeesService",
+            "Processed location fix. Confirmed points: ${meter.getConfirmedPoints().size}, " +
+                "billed distance: ${meter.getBilledDistanceMeters()} m"
+        )
     }
 
-    private fun savePoints() {
-        val gson = Gson()
-        val pointsJson = gson.toJson(points)
-        RideRecoveryStore.persistPoints(sharedPreferences, pointsJson)
+    /** Persists the meter's full state in one commit (design D4). */
+    private fun persistMeterState() {
+        val snapshot = meter.snapshot()
+        val pointsJson = Gson().toJson(snapshot.confirmedPoints.map { LatLng(it.lat, it.lng) })
+        RideRecoveryStore.persistMeterSnapshot(
+            sharedPreferences,
+            pointsJson = pointsJson,
+            totalDistance = snapshot.billedDistanceMeters,
+            lastConfirmed = snapshot.lastConfirmed,
+            tentative = snapshot.tentative,
+            counters = snapshot.counters
+        )
     }
 
     fun getBaseTime(): Long = startTime
@@ -330,24 +344,24 @@ class FeesService: Service() {
     }
 
     fun getDistanceFee(): Double {
-        return (totalDistance / 1000) * rideFees.priceKm
+        return (getTotalDistance() / 1000) * rideFees.priceKm
     }
 
-    fun getTotalDistance(): Double = totalDistance
+    fun getTotalDistance(): Double = meter.getBilledDistanceMeters()
 
-    private fun calculateTotalDistance() {
-        var distance = 0.0
-        if (points.size >= 2) {
-            for (i in 1 until points.size) {
-                distance += Map.calculateDistance(points[i-1], points[i])
-            }
-        }
-        totalDistance = distance
-        saveTotalDistance()
-        Log.d("FeesService", "Total distance calculated: $totalDistance meters from ${points.size} points")
+    fun getPoints(): ArrayList<LatLng> = ArrayList(meter.getConfirmedPoints().map { LatLng(it.lat, it.lng) })
+
+    fun getMeterCounters(): TripDistanceMeter.Counters = meter.getCounters()
+
+    /**
+     * Confirms the pending tentative point unconditionally, as the trip is ending (design D3),
+     * and persists the result. Safe to call even without a pending point.
+     */
+    fun finishMetering(): TripDistanceMeter.Counters {
+        meter.confirmTentative()
+        persistMeterState()
+        return meter.getCounters()
     }
-
-    fun getPoints(): ArrayList<LatLng> = points
 
     override fun onDestroy() {
         ticker.stop()

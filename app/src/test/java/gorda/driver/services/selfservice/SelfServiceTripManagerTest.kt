@@ -1,5 +1,7 @@
 package gorda.driver.services.selfservice
 
+import gorda.driver.interfaces.RouteQuality
+import gorda.driver.interfaces.RouteQualityClientCounters
 import gorda.driver.services.masterData.SelfServiceRejectionReason
 import gorda.driver.services.retrofit.DriverAppRequestException
 import gorda.driver.ui.service.current.SelfServiceProvisionalTrip
@@ -85,6 +87,51 @@ class SelfServiceTripManagerTest {
         val request = SelfServiceTripManager.buildRequest(trip)
 
         assertNull(request.trip_fee)
+    }
+
+    @Test
+    fun `terminated trip includes route quality counters when present`() {
+        val trip = runningTrip(
+            terminal = SelfServiceTerminalData(
+                status = SelfServiceTerminalStatus.TERMINATED,
+                endedAt = 1_500L,
+                route = "route-json",
+                tripDistance = 4_200,
+                tripFee = 3_000,
+                routeQuality = RouteQuality(
+                    client = RouteQualityClientCounters(
+                        counted = 10,
+                        mock = 0,
+                        accuracy = 2,
+                        stale = 1,
+                        speed = 0,
+                        spike = 1
+                    )
+                )
+            )
+        )
+
+        val request = SelfServiceTripManager.buildRequest(trip)
+
+        assertEquals(10, request.route_quality?.client?.counted)
+        assertEquals(1, request.route_quality?.client?.spike)
+    }
+
+    @Test
+    fun `terminated trip without route quality omits it from the request`() {
+        val trip = runningTrip(
+            terminal = SelfServiceTerminalData(
+                status = SelfServiceTerminalStatus.TERMINATED,
+                endedAt = 1_500L,
+                route = "route-json",
+                tripDistance = 4_200,
+                tripFee = 3_000
+            )
+        )
+
+        val request = SelfServiceTripManager.buildRequest(trip)
+
+        assertNull(request.route_quality)
     }
 
     @Test

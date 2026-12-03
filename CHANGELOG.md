@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.16(2026-12-03)](https://github.com/DevAlexandreCR/gorda-driver/compare/2.0.16...2.0.15)
+
 ### Changed
 
 - Target Android 16 (API level 36) to meet Google Play's target API requirement. On Home, back is now handled through the `OnBackPressedCallback` API instead of the deprecated `Activity.onBackPressed()` override, so predictive back still keeps the driver from leaving the app from the Home screen.
+- Stop billing GPS drift and spikes on the live meter: mock, low-accuracy (> 30 m), stale/out-of-order, and implausible-speed (> 120 km/h) fixes are rejected, stationary drift under 10 m is ignored, and single-point out-and-back spikes are discarded once the next fix disconfirms them, with no forced acceptance of a bad fix. Billed distance now drops by roughly 1% on average. The trip-end metadata and the deferred self-service sync report `route_quality.client` counters (counted/mock/accuracy/stale/speed/spike) for this filtering.
 
 ## [2.0.15(2026-10-06)](https://github.com/DevAlexandreCR/gorda-driver/compare/2.0.15...2.0.14)
 

@@ -21,6 +21,7 @@ import gorda.driver.interfaces.DeviceInterface
 import gorda.driver.interfaces.LocInterface
 import gorda.driver.interfaces.LocType
 import gorda.driver.interfaces.RideFees
+import gorda.driver.interfaces.RouteQuality
 import gorda.driver.location.CachedLocationStore
 import gorda.driver.models.Driver
 import gorda.driver.models.Service
@@ -237,11 +238,19 @@ class MainViewModel(private val savedStateHandle: SavedStateHandle) : ViewModel(
      * The driver ended a self-service trip whose creation hasn't synced yet (design D5, step 2;
      * task 4.4). Marks the queued trip terminal so the very next sync sends a single deferred
      * payload carrying both the creation and this terminal data — never a create followed by a
-     * separate terminate. [route]/[tripDistance]/[tripFee] mirror what a normal termination
-     * writes (`CurrentServiceFragment.beginEndTrip`), including the zero-fee-is-null rule.
+     * separate terminate. [route]/[tripDistance]/[tripFee]/[routeQuality] mirror what a normal
+     * termination writes (`CurrentServiceFragment.beginEndTrip`), including the zero-fee-is-null
+     * rule; [routeQuality] is null when the meter's counters were unavailable at trip end
+     * (filter-gps-spikes-in-trip-metering design D5).
      */
-    fun endUnsyncedSelfServiceTrip(endedAt: Long, route: String, tripDistance: Int, tripFee: Int?) {
-        selfServiceTripManager.markTerminated(endedAt, route, tripDistance, tripFee)
+    fun endUnsyncedSelfServiceTrip(
+        endedAt: Long,
+        route: String,
+        tripDistance: Int,
+        tripFee: Int?,
+        routeQuality: RouteQuality? = null
+    ) {
+        selfServiceTripManager.markTerminated(endedAt, route, tripDistance, tripFee, routeQuality)
         persistPendingSelfServiceTrip()
         triggerSelfServiceSync()
     }

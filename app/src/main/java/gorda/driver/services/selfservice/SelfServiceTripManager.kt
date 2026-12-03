@@ -3,6 +3,7 @@ package gorda.driver.services.selfservice
 import androidx.annotation.StringRes
 import com.google.gson.Gson
 import gorda.driver.R
+import gorda.driver.interfaces.RouteQuality
 import gorda.driver.models.Service
 import gorda.driver.services.masterData.ConnectLocation
 import gorda.driver.services.masterData.CreateServiceRequest
@@ -94,9 +95,12 @@ class SelfServiceTripManager(
      * sends a single deferred payload carrying both the creation and this terminal data, instead
      * of the online-mode create request. A zero fee is never written, matching the normal
      * termination rule — pass `tripFee = null` for that case (same convention `CurrentServiceFragment`
-     * already uses for a normal trip end). No-op if there is no pending trip (already synced/cleared).
+     * already uses for a normal trip end). [routeQuality] (filter-gps-spikes-in-trip-metering
+     * design D5) is null when the meter's counters were unavailable at trip end; it is persisted
+     * with the rest of [SelfServiceTerminalData] so it survives until the deferred request syncs.
+     * No-op if there is no pending trip (already synced/cleared).
      */
-    fun markTerminated(endedAt: Long, route: String, tripDistance: Int, tripFee: Int?) {
+    fun markTerminated(endedAt: Long, route: String, tripDistance: Int, tripFee: Int?, routeQuality: RouteQuality? = null) {
         val trip = pendingTrip ?: return
         pendingTrip = trip.copy(
             terminal = SelfServiceTerminalData(
@@ -104,7 +108,8 @@ class SelfServiceTripManager(
                 endedAt = endedAt,
                 route = route,
                 tripDistance = tripDistance,
-                tripFee = tripFee
+                tripFee = tripFee,
+                routeQuality = routeQuality
             )
         )
     }
@@ -196,7 +201,8 @@ class SelfServiceTripManager(
                 status = if (isTerminated) STATUS_TERMINATED else STATUS_CANCELED,
                 trip_fee = if (isTerminated) terminal.tripFee else null,
                 trip_distance = if (isTerminated) terminal.tripDistance else null,
-                route = if (isTerminated) terminal.route else null
+                route = if (isTerminated) terminal.route else null,
+                route_quality = if (isTerminated) terminal.routeQuality else null
             )
         }
 

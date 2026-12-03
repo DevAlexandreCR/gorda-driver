@@ -7,6 +7,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import gorda.driver.R
 import gorda.driver.interfaces.RideFees
+import gorda.driver.interfaces.RouteQuality
 import gorda.driver.models.Service
 import gorda.driver.ui.MainViewModel
 import gorda.driver.utils.RideRecoveryPolicy
@@ -47,7 +48,8 @@ class CurrentServiceViewModel(
         val route: String,
         val tripDistance: Int,
         val tripFee: Int?,
-        val multiplier: Double
+        val multiplier: Double,
+        val routeQuality: RouteQuality? = null
     ) : Serializable
 
     data class StartRideFeesResolution(

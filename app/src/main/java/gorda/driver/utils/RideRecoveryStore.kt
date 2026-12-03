@@ -2,8 +2,11 @@ package gorda.driver.utils
 
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.google.android.gms.maps.model.LatLng
 import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import gorda.driver.background.FeesService
+import gorda.driver.background.TripDistanceMeter
 import gorda.driver.interfaces.RideFees
 import gorda.driver.ui.service.current.BottomSheetPresentationSnapshot
 import gorda.driver.ui.service.current.CurrentServiceUiSnapshot
@@ -94,6 +97,85 @@ object RideRecoveryStore {
     fun persistTotalDistance(preferences: SharedPreferences, totalDistance: Double) {
         preferences.edit(commit = true) {
             putString(FeesService.TOTAL_DISTANCE, totalDistance.toString())
+        }
+    }
+
+    /**
+     * Persists the full `TripDistanceMeter` state (design D4) in one commit: the existing
+     * confirmed-points/total-distance keys and format, plus the tentative point, the last
+     * confirmed candidate (with its wall time), and the rejection counters.
+     */
+    fun persistMeterSnapshot(
+        preferences: SharedPreferences,
+        pointsJson: String,
+        totalDistance: Double,
+        lastConfirmed: TripDistanceMeter.CandidateSnapshot?,
+        tentative: TripDistanceMeter.CandidateSnapshot?,
+        counters: TripDistanceMeter.Counters
+    ) {
+        preferences.edit(commit = true) {
+            putString(Constants.POINTS, pointsJson)
+            putString(FeesService.TOTAL_DISTANCE, totalDistance.toString())
+            if (lastConfirmed != null) {
+                putString(Constants.METER_LAST_CONFIRMED, gson.toJson(lastConfirmed))
+            } else {
+                remove(Constants.METER_LAST_CONFIRMED)
+            }
+            if (tentative != null) {
+                putString(Constants.METER_TENTATIVE, gson.toJson(tentative))
+            } else {
+                remove(Constants.METER_TENTATIVE)
+            }
+            putString(Constants.METER_COUNTERS, gson.toJson(counters))
+        }
+    }
+
+    /**
+     * Rebuilds a `TripDistanceMeter.Snapshot` from the persisted keys, ready for
+     * `TripDistanceMeter.restore`. A session persisted before this change carries the confirmed
+     * points and total distance but none of the new meter keys: this returns it with no
+     * anchor/tentative and zero counters rather than failing (design D4).
+     */
+    fun getMeterSnapshot(preferences: SharedPreferences): TripDistanceMeter.Snapshot {
+        val pointsJson = preferences.getString(Constants.POINTS, null)
+        val confirmedPoints = parseConfirmedPoints(pointsJson)
+        val totalDistance = preferences.getString(FeesService.TOTAL_DISTANCE, null)?.toDoubleOrNull() ?: 0.0
+        val lastConfirmed = getSnapshot(
+            preferences,
+            Constants.METER_LAST_CONFIRMED,
+            TripDistanceMeter.CandidateSnapshot::class.java
+        )
+        val tentative = getSnapshot(
+            preferences,
+            Constants.METER_TENTATIVE,
+            TripDistanceMeter.CandidateSnapshot::class.java
+        )
+        val counters = getSnapshot(
+            preferences,
+            Constants.METER_COUNTERS,
+            TripDistanceMeter.Counters::class.java
+        ) ?: TripDistanceMeter.Counters()
+
+        return TripDistanceMeter.Snapshot(
+            confirmedPoints = confirmedPoints,
+            billedDistanceMeters = totalDistance,
+            lastConfirmed = lastConfirmed,
+            tentative = tentative,
+            counters = counters
+        )
+    }
+
+    private fun parseConfirmedPoints(pointsJson: String?): List<TripDistanceMeter.Point> {
+        if (pointsJson.isNullOrEmpty()) {
+            return emptyList()
+        }
+
+        return try {
+            val type = object : TypeToken<ArrayList<LatLng>>() {}.type
+            val latLngs: ArrayList<LatLng> = gson.fromJson(pointsJson, type) ?: ArrayList()
+            latLngs.map { TripDistanceMeter.Point(it.latitude, it.longitude) }
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
@@ -261,5 +343,8 @@ object RideRecoveryStore {
         editor.remove(Constants.MULTIPLIER)
         editor.remove(Constants.POINTS)
         editor.remove(FeesService.TOTAL_DISTANCE)
+        editor.remove(Constants.METER_LAST_CONFIRMED)
+        editor.remove(Constants.METER_TENTATIVE)
+        editor.remove(Constants.METER_COUNTERS)
     }
 }

@@ -1,5 +1,6 @@
 package gorda.driver.ui.service.current
 
+import gorda.driver.interfaces.RouteQuality
 import java.io.Serializable
 
 enum class PendingServiceActionType : Serializable {
@@ -63,15 +64,17 @@ enum class SelfServiceTerminalStatus : Serializable {
  * `MainViewModel.endUnsyncedSelfServiceTrip`/`cancelUnsyncedSelfServiceTrip` the moment the driver
  * acts locally; [SelfServiceTripManager.trySync] then sends a single deferred payload carrying
  * both the creation and this terminal data instead of the online-mode create request. [endedAt],
- * [route], [tripDistance], and [tripFee] are only meaningful for [SelfServiceTerminalStatus.TERMINATED]
- * — a cancellation carries no terminal metrics, mirroring the API contract.
+ * [route], [tripDistance], [tripFee], and [routeQuality] are only meaningful for
+ * [SelfServiceTerminalStatus.TERMINATED] — a cancellation carries no terminal metrics, mirroring
+ * the API contract.
  */
 data class SelfServiceTerminalData(
     val status: SelfServiceTerminalStatus,
     val endedAt: Long? = null,
     val route: String? = null,
     val tripDistance: Int? = null,
-    val tripFee: Int? = null
+    val tripFee: Int? = null,
+    val routeQuality: RouteQuality? = null
 ) : Serializable
 
 /**

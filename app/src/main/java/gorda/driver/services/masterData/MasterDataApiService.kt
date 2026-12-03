@@ -2,6 +2,7 @@ package gorda.driver.services.masterData
 
 import gorda.driver.interfaces.Device
 import gorda.driver.interfaces.RideFees
+import gorda.driver.interfaces.RouteQuality
 import gorda.driver.models.Driver
 import gorda.driver.models.Service
 import retrofit2.Response
@@ -112,9 +113,11 @@ data class SetSelectedVehicleResponse(
  * Online mode only sets [location] and [trip_multiplier]. Deferred mode (a trip that started
  * and/or finished offline) additionally sets [deferred] plus the app-reported [created_at]/
  * [start_trip_at], the terminal [status] ("terminated" or "canceled"), and — when terminated —
- * [end_trip_at]/[trip_fee]/[trip_distance]/[route]. Fields left null are omitted from the
- * serialized JSON (default Gson does not serialize nulls), matching the online-mode payload
- * shape expected by the API.
+ * [end_trip_at]/[trip_fee]/[trip_distance]/[route]/[route_quality]. Fields left null are omitted
+ * from the serialized JSON (default Gson does not serialize nulls), matching the online-mode
+ * payload shape expected by the API. [route_quality] (filter-gps-spikes-in-trip-metering design
+ * D5) is optional and top-level, mirroring `metadata.route_quality`'s shape; it is omitted
+ * whenever the meter's counters were unavailable at trip end.
  */
 data class CreateServiceRequest(
     val location: ConnectLocation,
@@ -126,7 +129,8 @@ data class CreateServiceRequest(
     val status: String? = null,
     val trip_fee: Int? = null,
     val trip_distance: Int? = null,
-    val route: String? = null
+    val route: String? = null,
+    val route_quality: RouteQuality? = null
 )
 
 data class ServicePayload(
