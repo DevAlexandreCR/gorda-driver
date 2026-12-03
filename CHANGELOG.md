@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.16(2026-12-03)](https://github.com/DevAlexandreCR/gorda-driver/compare/2.0.16...2.0.15)
+
 ### Changed
 
 - Target Android 16 (API level 36) to meet Google Play's target API requirement. On Home, back is now handled through the `OnBackPressedCallback` API instead of the deprecated `Activity.onBackPressed()` override, so predictive back still keeps the driver from leaving the app from the Home screen.
